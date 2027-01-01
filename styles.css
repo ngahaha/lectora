@@ -105,7 +105,7 @@ body.theme-dark{--note-bg:#322d24;}
 .study-notes-text{font-size:calc(var(--reader-size)*.85)}
 .reading-end{display:flex;align-items:center;justify-content:space-between;padding:15px 0 22px;margin-bottom:13px;border-bottom:1px solid var(--line)}
 .reading-end .eyebrow{margin:0}
-.bottom-nav{padding-top:7px}
+.bottom-nav{padding-top:7px;margin-bottom:22px}
 @media(min-width:751px){.reader-toolbar .control:last-child{justify-self:end}}
 @media(max-width:900px){.reader-toolbar{grid-template-columns:minmax(120px,1fr) minmax(125px,1fr) auto auto;gap:7px;padding:9px}.reader-toolbar button{font-size:.8rem;padding:6px 8px}}
 @media(max-width:750px){

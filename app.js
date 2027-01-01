@@ -353,7 +353,7 @@ async function showReader(params,works,chapters,mine,signal) {
     el('div',{class:'reader-top'},toggleMenu,el('a',{href:'#library',class:'back'},'← Back to library'),btn('Refresh chapter',()=>render(),'secondary')),
     title,tools,el('p',{class:'chapter-caption',title:'Word count of the Russian original'},chapterName(selected)+' · '+formatWordCount(wordCount)),
     warning,paper,el('div',{class:'reading-end'},el('p',{class:'eyebrow'},'END OF CHAPTER'),chapterComplete),
-    notes,el('div',{class:'bottom-nav'},prevBtn(),nextBtn()),progress);
+    el('div',{class:'bottom-nav'},prevBtn(),nextBtn()),notes,progress);
   main.replaceChildren(reader);
   window.scrollTo({top:0,behavior:'instant'});
   readerCleanup=attachReaderToolbar(reader,tools,paper,progress,rows.length>0);
