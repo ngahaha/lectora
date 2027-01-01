@@ -5,7 +5,7 @@ A dependency-free static reader using the existing Supabase project. No build co
 ## Included
 
 - Library: real works and chapters, title/author/summary search, level and genre filters, counts and completion.
-- Reader: bookmarkable work/chapter URLs, ordered chapter navigation, aligned Russian–English paragraphs, Russian-only, English-only and reveal modes, font size and background controls.
+- Reader: bookmarkable work/chapter URLs, ordered chapter navigation, aligned Russian–English paragraphs, Russian-only, English-only and reveal modes, Study mode (reveals English and the paragraph’s key vocabulary notes), font size and background controls.
 - Vocabulary: tap Russian words, add your own English meaning, edit/remove saved words.
 - Notes per chapter and chapter-completion progress stored in the browser.
 - Profile: local reading preferences and progress.

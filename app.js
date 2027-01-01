@@ -8,7 +8,7 @@ const modal = document.querySelector('#word-dialog');
 const wordForm = document.querySelector('#word-form');
 const toast = document.querySelector('#toast');
 const KEY = 'lectora-v1-local';
-const modes = { parallel: 'Parallel', russian: 'Russian only', english: 'English only', reveal: 'Reveal translation' };
+const modes = { parallel: 'Parallel', russian: 'Russian only', english: 'English only', reveal: 'Reveal translation', study: 'Study' };
 const defaultState = () => ({ settings:{size:19,theme:'light',mode:'parallel'}, words:[], notes:{}, completed:{}, recent:{} });
 let storageOK = true;
 let state = defaultState();
@@ -256,7 +256,18 @@ async function showReader(params,works,chapters,mine,signal) {
   Object.entries(modes).forEach(([value,label])=>modeSelect.append(el('option',{value},label)));
   modeSelect.value=state.settings.mode;
   const paper=el('section',{class:'reader-paper mode-'+state.settings.mode,'aria-label':'Chapter text'});
-  modeSelect.addEventListener('change',()=>{state.settings.mode=modeSelect.value;persist();paper.className='reader-paper mode-'+state.settings.mode;});
+  const revealLabel=expanded=>(expanded?'Hide':'Show')+(state.settings.mode==='study'?' translation and notes':' translation');
+  modeSelect.addEventListener('change',()=>{
+    state.settings.mode=modeSelect.value;persist();paper.className='reader-paper mode-'+state.settings.mode;
+    // Switching reading modes starts each reveal paragraph closed again.
+    for(const row of paper.querySelectorAll('.paragraph-row')){
+      row.querySelector('.translation').classList.remove('revealed');
+      const control=row.querySelector('.reveal-button');
+      control.textContent=revealLabel(false);control.setAttribute('aria-expanded','false');
+      const translated=row.querySelector('.translation'),notes=row.querySelector('.study-notes');
+      control.setAttribute('aria-controls',translated.id+(state.settings.mode==='study'&&notes?' '+notes.id:''));
+    }
+  });
   const textControls=el('div',{class:'button-pair'},btn('A−',()=>changeSize(-1),'secondary',{'aria-label':'Decrease text size'}),btn('A+',()=>changeSize(1),'secondary',{'aria-label':'Increase text size'}));
   const themeButton=btn(state.settings.theme==='dark'?'☀ Light background':'☾ Dark background',()=>{
     state.settings.theme=state.settings.theme==='dark'?'light':'dark';applySettings();persist();themeButton.textContent=state.settings.theme==='dark'?'☀ Light background':'☾ Dark background';
@@ -286,11 +297,15 @@ async function showReader(params,works,chapters,mine,signal) {
   for(const r of rows) {
     const context={title:workName(work),chapter:chapterName(selected),workId:idString(work.id),chapterId:idString(selected.id)};
     const rus=el('div',{class:'paragraph-text original',lang:'ru'},createWordText(r.original_text,context));
-    const eng=el('div',{class:'paragraph-text translation',lang:'en'},r.translated_text||'');
-    const reveal=btn('Show translation',()=>{
-      eng.classList.toggle('revealed');const is=eng.classList.contains('revealed');reveal.textContent=is?'Hide translation':'Show translation';reveal.setAttribute('aria-expanded',String(is));
-    },'secondary reveal-button',{'aria-expanded':'false'});
-    const row=el('div',{class:'paragraph-row','data-paragraph-id':idString(r.id),'data-paragraph-order':idString(r.paragraph_order)},rus,eng,reveal);
+    const eng=el('div',{class:'paragraph-text translation',lang:'en',id:'translation-'+r.id},r.translated_text||'');
+    const keyVocab=String(r.key_vocab??'').trim();
+    const studyNotes=keyVocab?el('section',{class:'study-notes',id:'study-notes-'+r.id,'aria-label':'Vocabulary and notes'},
+      el('h3',{class:'study-notes-heading'},'Vocabulary & notes'),
+      el('div',{class:'study-notes-text'},keyVocab)):null;
+    const reveal=btn(revealLabel(false),()=>{
+      eng.classList.toggle('revealed');const is=eng.classList.contains('revealed');reveal.textContent=revealLabel(is);reveal.setAttribute('aria-expanded',String(is));
+    },'secondary reveal-button',{'aria-expanded':'false','aria-controls':eng.id+(state.settings.mode==='study'&&studyNotes?' '+studyNotes.id:'')});
+    const row=el('div',{class:'paragraph-row','data-paragraph-id':idString(r.id),'data-paragraph-order':idString(r.paragraph_order)},rus,eng,studyNotes,reveal);
     paper.append(row);
   }
   const noteText=el('textarea',{placeholder:'Write your notes about this text…','aria-label':'Notes for this chapter'});
