@@ -44,3 +44,91 @@ dialog{max-width:480px;width:calc(100vw - 32px);border:1px solid var(--line);bor
 
 /* Study notes are revealed alongside the translation, and never leak into other modes. */
 .study-notes{display:none}.reader-paper.mode-study .translation.revealed + .study-notes{display:block;margin-top:8px;padding:13px 15px;border:1px solid var(--line);border-left:3px solid var(--green);border-radius:6px;background:var(--card);color:var(--ink)}.study-notes-heading{color:var(--green-dark);font-size:.84rem;margin-bottom:8px}.study-notes-text{white-space:pre-wrap;overflow-wrap:anywhere;font-size:calc(var(--reader-size)*.9);line-height:1.55}
+
+/* The literary reading room — warm paper, quiet ornament and focused typography. */
+:root{--bg:#f5f0e5;--paper:#fffdf8;--card:#fffcf5;--ink:#282b25;--muted:#756f61;--line:#ded8ca;--green:#285b46;--green-dark:#214b39;--soft:#e5ebe0;--note-bg:#f5ecdd;--shadow:0 2px 6px #3a32260b}
+body{background:linear-gradient(180deg,var(--card),var(--bg) 70%);}
+body.theme-dark{--note-bg:#322d24;}
+.library-kicker{color:var(--green-dark);letter-spacing:.18em;margin:2px 0 11px}
+.library-page .page-heading{margin-bottom:26px}
+.library-page .page-heading h1{font-size:clamp(2.4rem,4vw,3.2rem);font-weight:500;letter-spacing:-.045em}
+.library-page .stats{gap:12px;margin-bottom:32px}
+.library-page .stat{min-height:84px;display:grid;grid-template-columns:34px 1fr;grid-template-rows:auto auto;column-gap:12px;align-items:center;padding:14px 16px}
+.library-page .stat .glyph{grid-row:span 2;margin:0}
+.library-page .stat .label{align-self:end}
+.library-page .stat strong{align-self:start;margin:1px 0 0}
+.section-title{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
+.section-title h2{font-size:1.55rem;font-weight:600;letter-spacing:-.035em}
+.section-title .eyebrow{margin:0;color:var(--green-dark);font-size:.64rem;letter-spacing:.14em;text-align:right}
+.continue-section{margin:0 0 36px}
+.continue-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,265px),1fr));gap:13px}
+.continue-card{display:flex;align-items:center;justify-content:space-between;gap:18px;background:var(--soft);border:1px solid var(--line);border-left:3px solid var(--green);border-radius:8px;padding:20px 21px;min-height:146px}
+.continue-content{min-width:0}.continue-content .eyebrow{font-size:.67rem;color:var(--green-dark);letter-spacing:.10em}
+.continue-content .book-title{font-size:1.35rem}
+.resume-detail{font-size:.83rem;color:var(--muted);margin-top:7px;line-height:1.4}
+.continue-empty{border-left:3px solid var(--green);padding:16px 21px;background:var(--soft);border-radius:6px}
+.collection-heading{padding-top:17px;border-top:1px solid var(--line)}
+.view-switch{display:inline-flex;gap:2px;padding:3px;background:var(--card);border:1px solid var(--line);border-radius:8px}
+.view-option{border:none;min-height:31px;padding:5px 11px;background:transparent;color:var(--muted)}
+.view-option[aria-pressed=true]{background:var(--soft);color:var(--green-dark);font-weight:600}
+.book-card{gap:18px;min-height:214px;padding:19px 20px}
+.book-details{display:flex;flex-direction:column;gap:10px;min-width:0}
+.book-title{font-weight:600;font-size:1.35rem;letter-spacing:-.02em}
+.book-subtitle{margin-top:3px;line-height:1.4}
+.book-author{color:var(--muted);font-size:.86rem;line-height:1.4;margin-top:3px;font-style:italic}
+.book-card .card-footer{padding-top:11px;border-top:1px solid var(--line)}
+.book-card .badge{font-size:.66rem;font-weight:500;letter-spacing:.015em}
+.book-list{grid-template-columns:1fr}
+.book-list .book-card{display:grid;grid-template-columns:minmax(0,1fr) minmax(100px,160px);gap:20px;align-items:center;min-height:0;padding:16px 20px}
+.book-list .book-details{gap:6px}
+.book-list .card-footer{border-top:none;padding:0;flex-direction:column;align-items:flex-end;justify-content:center;margin:0}
+.library-footer{margin-top:18px}
+.reader{max-width:1050px}
+.reader-heading{margin-bottom:21px}
+.reader-heading h1{letter-spacing:-.04em;font-weight:500}
+.reader-toolbar{position:sticky;top:10px;z-index:3;isolation:isolate;display:grid;grid-template-columns:minmax(170px,1.35fr) minmax(150px,1fr) auto auto;gap:10px;align-items:end;padding:10px 14px;margin:0 0 23px;border-radius:8px;background:var(--card);box-shadow:0 5px 20px #0000000e;transition:opacity .17s ease,transform .17s ease;opacity:1;transform:translateY(0)}
+.reader-toolbar .control{gap:4px;min-width:0}.reader-toolbar .control select{width:100%;max-width:none;min-width:0;padding:7px 9px}
+.reader-toolbar .control .label,.reader-toolbar .control label{font-size:.72rem}
+.reader-toolbar button{min-height:34px;padding:7px 10px}
+.reader-toolbar.toolbar-hidden{opacity:0;transform:translateY(-13px);pointer-events:none}
+.reading-progress{position:fixed;top:0;left:0;right:0;height:3px;z-index:5;pointer-events:none;background:color-mix(in srgb,var(--line) 75%,transparent)}
+.reading-progress-fill{height:100%;width:0;background:var(--green);transition:width .15s linear}
+.chapter-caption{display:flex;gap:13px;align-items:center;justify-content:center;text-align:center;line-height:1.45;font-size:.86rem;letter-spacing:.02em;margin:0 0 22px}
+.chapter-caption::before,.chapter-caption::after{content:'';flex:1;height:1px;background:var(--line)}
+.reader-paper{padding:33px 40px 37px;border-radius:8px;box-shadow:none}
+.reader-instruction{max-width:700px;margin:0 auto 24px;color:var(--muted);text-align:center;font-size:.82rem}
+.paragraph-row{gap:34px;margin-bottom:22px}
+.paragraph-text{line-height:1.76}
+.parallel-head{gap:34px}
+.reader-paper.mode-russian .paragraph-row,.reader-paper.mode-english .paragraph-row,.reader-paper.mode-reveal .paragraph-row,.reader-paper.mode-study .paragraph-row{max-width:680px;margin-bottom:22px}
+.reader-paper.mode-study .translation.revealed + .study-notes{background:var(--note-bg);margin-top:10px;padding:13px 15px}
+.study-notes-text{font-size:calc(var(--reader-size)*.85)}
+.reading-end{display:flex;align-items:center;justify-content:space-between;padding:15px 0 22px;margin-bottom:13px;border-bottom:1px solid var(--line)}
+.reading-end .eyebrow{margin:0}
+.bottom-nav{padding-top:7px}
+@media(min-width:751px){.reader-toolbar .control:last-child{justify-self:end}}
+@media(max-width:900px){.reader-toolbar{grid-template-columns:minmax(120px,1fr) minmax(125px,1fr) auto auto;gap:7px;padding:9px}.reader-toolbar button{font-size:.8rem;padding:6px 8px}}
+@media(max-width:750px){
+  .library-page .stats{gap:6px;margin-bottom:24px}
+  .library-page .stat{display:block;padding:10px 9px;min-height:90px}
+  .library-page .stat .glyph{display:none}
+  .library-page .stat .label{font-size:.72rem}
+  .section-title h2{font-size:1.28rem}
+  .section-title .eyebrow{font-size:.54rem}
+  .continue-section{margin-bottom:26px}
+  .continue-card{padding:15px;gap:10px;min-height:123px;flex-wrap:wrap}
+  .continue-card .primary{padding:7px 12px}
+  .continue-content .book-title{font-size:1.24rem}
+  .book-title{font-size:1.23rem}
+  .book-card{min-height:145px;padding:15px}
+  .book-list .book-card{padding:12px;grid-template-columns:minmax(0,1fr) auto;gap:10px}
+  .book-list .card-footer small{white-space:nowrap;font-size:.72rem}
+  .reader-toolbar{top:68px;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:7px 10px;padding:9px;margin-bottom:18px;z-index:3}
+  .reader-toolbar .control:last-child{justify-self:end}
+  .reader-toolbar button{min-height:32px}
+  .reading-progress{top:61px}
+  .reader-paper{padding:20px 16px 24px}
+  .paragraph-row{gap:9px;margin-bottom:22px}
+  .chapter-caption{font-size:.8rem;gap:8px}
+}
+@media(prefers-reduced-motion:reduce){.reader-toolbar,.reading-progress-fill{transition:none}}

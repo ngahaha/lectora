@@ -9,7 +9,7 @@ const wordForm = document.querySelector('#word-form');
 const toast = document.querySelector('#toast');
 const KEY = 'lectora-v1-local';
 const modes = { parallel: 'Parallel', russian: 'Russian only', english: 'English only', reveal: 'Reveal translation', study: 'Study' };
-const defaultState = () => ({ settings:{size:19,theme:'light',mode:'parallel'}, words:[], notes:{}, completed:{}, recent:{} });
+const defaultState = () => ({ settings:{size:19,theme:'light',mode:'parallel',libraryView:'cards'}, words:[], notes:{}, completed:{}, recent:{}, recentAt:{} });
 let storageOK = true;
 let state = defaultState();
 try {
@@ -17,7 +17,7 @@ try {
   state = { ...state, ...saved, settings:{ ...state.settings, ...saved.settings } };
 } catch { storageOK = false; }
 if (!Array.isArray(state.words)) state.words = [];
-for (const k of ['notes','completed','recent']) if (!state[k] || typeof state[k] !== 'object') state[k] = {};
+for (const k of ['notes','completed','recent','recentAt']) if (!state[k] || typeof state[k] !== 'object') state[k] = {};
 if (!modes[state.settings.mode]) state.settings.mode = 'parallel';
 state.settings.size = Math.min(32,Math.max(14,Number(state.settings.size)||19));
 
@@ -127,9 +127,10 @@ function closeMobileNav(){rail.classList.remove('open');mobileNav.setAttribute('
 mobileNav.addEventListener('click',()=>{let open=rail.classList.toggle('open');mobileNav.setAttribute('aria-expanded',String(open));});
 document.querySelector('.navigation').addEventListener('click',closeMobileNav);
 
-let renderCount=0, controller=null;
+let renderCount=0, controller=null, readerCleanup=null;
 async function render() {
   const mine=++renderCount;
+  if(readerCleanup){readerCleanup();readerCleanup=null;}
   if(controller)controller.abort();
   controller=new AbortController();
   const signal=controller.signal;
@@ -164,11 +165,41 @@ function selectFilter(label,values) {
 }
 const uniqueValues=(rows,key)=>[...new Set(rows.map(r=>r[key]).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
 function showLibrary(works,chapters) {
-  const search=el('input',{type:'search',placeholder:'Search titles and summaries','aria-label':'Search books'});
+  const author=w=>w.en_author?.trim()||w.ru_author?.trim()||'';
+  const readerLink=(w,c,label,aria='Read '+workName(w))=>el('a',{class:'primary',href:'#reader?'+new URLSearchParams({work_id:idString(w.id),...(c?{chapter_id:idString(c.id)}:{})}),'aria-label':aria},label);
+  const titleBlock=w=>el('div',{class:'book-title-block'},el('h3',{class:'book-title',lang:'ru'},workName(w)),
+    w.en_title?el('p',{class:'book-subtitle'},w.en_title):null,author(w)?el('p',{class:'book-author'},author(w)):null);
+  const search=el('input',{type:'search',placeholder:'Search titles, authors and summaries','aria-label':'Search books'});
   const level=selectFilter('All levels',uniqueValues(works,'difficulty'));
   const genre=selectFilter('All genres',uniqueValues(works,'type'));
   const grid=el('div',{class:'book-grid'});
   const count=el('span',{class:'muted','aria-live':'polite'});
+  const viewButtons=[];
+  const setView=view=>{
+    state.settings.libraryView=view;persist();
+    grid.classList.toggle('book-list',view==='list');
+    for(const control of viewButtons)control.setAttribute('aria-pressed',String(control.dataset.view===view));
+  };
+  for(const [view,label] of [['cards','Cards'],['list','List']]){
+    viewButtons.push(btn(label,()=>setView(view),'secondary view-option',{'data-view':view,'aria-label':label+' view','aria-pressed':'false'}));
+  }
+  setView(state.settings.libraryView==='list'?'list':'cards');
+  const current=works.filter(w=>isId(state.recent[idString(w.id)])&&!finishedWork(w,chapters))
+    .map(w=>({w,chapter:workChapters(chapters,w.id).find(c=>same(c.id,state.recent[idString(w.id)]))}))
+    .filter(x=>x.chapter).sort((a,b)=>(state.recentAt[idString(b.w.id)]||0)-(state.recentAt[idString(a.w.id)]||0)).slice(0,3);
+  const continuation=el('section',{class:'continue-section','aria-label':'Continue reading'},
+    el('div',{class:'section-title'},el('h2',{},'Continue reading'),el('span',{class:'eyebrow'},'YOUR READING TABLE')));
+  if(current.length){
+    const shelf=el('div',{class:'continue-grid'});
+    for(const {w,chapter} of current){
+      const owned=workChapters(chapters,w.id);
+      const idx=owned.findIndex(c=>same(c.id,chapter.id));
+      shelf.append(el('article',{class:'continue-card'},el('div',{class:'continue-content'},el('p',{class:'eyebrow'},'CHAPTER '+(idx+1)+' OF '+owned.length),
+      titleBlock(w),el('p',{class:'resume-detail'},chapterName(chapter))),
+      readerLink(w,chapter,'Continue reading →','Continue reading '+workName(w))));
+    }
+    continuation.append(shelf);
+  } else continuation.append(el('p',{class:'continue-empty muted'},'Open a text from the collection. Your next reading session will begin here.'));
   function filter() {
     const term=search.value.trim().toLocaleLowerCase();
     const found=works.filter(w=>
@@ -182,19 +213,20 @@ function showLibrary(works,chapters) {
       const owned=workChapters(chapters,w.id);
       const last=state.recent[idString(w.id)];
       const target=owned.find(c=>same(c.id,last))||owned[0];
-      const read=el('a',{class:'primary',href:'#reader?'+new URLSearchParams({work_id:idString(w.id),...(target?{chapter_id:idString(target.id)}:{})}),'aria-label':'Read '+workName(w)},last?'Continue':'Read');
-      grid.append(el('article',{class:'card'},
-        el('div',{class:'badges'},badge(w.difficulty),badge(w.type),finishedWork(w,chapters)?badge('Completed'):null),
-        el('div',{},el('h3',{class:'book-title',lang:'ru'},workName(w)),w.en_title?el('p',{class:'book-subtitle'},w.en_title):null),
-        w.summary?el('p',{class:'summary'},w.summary):null,
-        el('div',{class:'card-footer'},el('small',{},owned.length+' '+(owned.length===1?'chapter':'chapters')),read)));
+      grid.append(el('article',{class:'card book-card'},
+        el('div',{class:'book-details'},el('div',{class:'badges'},badge(w.difficulty),badge(w.type),finishedWork(w,chapters)?badge('Completed'):null),
+        titleBlock(w),w.summary?el('p',{class:'summary'},w.summary):null),
+        el('div',{class:'card-footer'},el('small',{},owned.length+' '+(owned.length===1?'chapter':'chapters')),readerLink(w,target,last?'Continue':'Read'))));
     }
   }
   search.addEventListener('input',filter);level.addEventListener('change',filter);genre.addEventListener('change',filter);
-  main.replaceChildren(heading('Library','Curated Russian texts with English translations. Pick one to start reading.'),
+  main.replaceChildren(el('div',{class:'library-page'},
+    el('p',{class:'eyebrow library-kicker'},'THE LECTORA READING ROOM'),
+    heading('Library','Curated Russian texts with English translations. Take your time with a good book.'),
     el('section',{class:'stats','aria-label':'Reading statistics'},stat('▥','Texts in library',works.length),stat('▤','Words saved',state.words.length),stat('✓','Texts completed',works.filter(w=>finishedWork(w,chapters)).length)),
-    el('h2',{class:'browse-heading'},'Browse texts'),
-    el('div',{class:'filters'},search,level,genre),grid,el('div',{class:'card-footer',style:'margin-top:16px'},count,btn('Refresh library',refreshCatalog,'secondary')));
+    continuation,
+    el('div',{class:'section-title collection-heading'},el('h2',{},'Explore the library'),el('div',{class:'view-switch','aria-label':'Library view'},viewButtons)),
+    el('div',{class:'filters'},search,level,genre),grid,el('div',{class:'card-footer library-footer'},count,btn('Refresh library',refreshCatalog,'secondary'))));
   filter();
 }
 function createWordText(text,context) {
@@ -246,7 +278,7 @@ async function showReader(params,works,chapters,mine,signal) {
   const wordCount=rows.reduce((total,row)=>total+countWords(row.original_text),0);
   document.title=(work.en_title||workName(work))+' · Lectora';
   const ck=keyFor(work.id,selected.id);
-  state.recent[idString(work.id)]=idString(selected.id);persist();
+  state.recent[idString(work.id)]=idString(selected.id);state.recentAt[idString(work.id)]=Date.now();persist();
   if(!requested)history.replaceState(null,'','#reader?'+new URLSearchParams({work_id:idString(work.id),chapter_id:idString(selected.id)}));
   const chapterSelect=el('select',{id:'chapters','aria-label':'Chapter'});
   own.forEach(c=>chapterSelect.append(el('option',{value:idString(c.id)},chapterName(c))));
@@ -282,9 +314,9 @@ async function showReader(params,works,chapters,mine,signal) {
   const next=()=>navReader(work.id,own[index+1].id);
   const prevBtn=()=>btn('‹ Previous',previous,'secondary',{disabled:index===0,'aria-label':'Previous chapter'});
   const nextBtn=()=>btn('Next ›',next,'secondary',{disabled:index===own.length-1,'aria-label':'Next chapter'});
-  const tools=el('div',{class:'tools panel'},
-    control('Chapter',chapterSelect,'chapters'),control('Reading mode',modeSelect,'mode'),control('Text size',textControls),control('Background',themeButton),
-    el('div',{class:'control'},el('span',{class:'label'},'Navigate'),el('div',{class:'button-pair'},prevBtn(),nextBtn())),chapterComplete);
+  const tools=el('div',{class:'tools panel reader-toolbar',role:'region','aria-label':'Reading controls'},
+    control('Chapter',chapterSelect,'chapters'),control('Reading mode',modeSelect,'mode'),control('Text size',textControls),control('Background',themeButton));
+  const progress=el('div',{class:'reading-progress',role:'progressbar','aria-label':'Chapter reading progress','aria-valuemin':'0','aria-valuemax':'100','aria-valuenow':'0'},el('div',{class:'reading-progress-fill'}));
   const title=el('div',{class:'reader-heading'},el('div',{class:'badges'},badge(work.difficulty),badge(work.type)),el('h1',{lang:'ru'},workName(work)),work.en_title?el('p',{class:'book-subtitle',lang:'en'},work.en_title):null,work.ru_author||work.en_author?el('p',{class:'byline'},[work.ru_author,work.en_author].filter(Boolean).join(' · ')):null);
   const ords=new Map();
   for(const r of rows) if(r.paragraph_order!=null)ords.set(r.paragraph_order,(ords.get(r.paragraph_order)||0)+1);
@@ -317,11 +349,49 @@ async function showReader(params,works,chapters,mine,signal) {
   const toggleMenu=btn(shell.classList.contains('sidebar-hidden')?'Show menu':'Hide menu',()=>{
     const hidden=shell.classList.toggle('sidebar-hidden');toggleMenu.textContent=hidden?'Show menu':'Hide menu';toggleMenu.setAttribute('aria-expanded',String(!hidden));
   },'secondary desktop-only',{'aria-controls':'rail','aria-expanded':String(!shell.classList.contains('sidebar-hidden'))});
-  main.replaceChildren(el('div',{class:'reader'},
+  const reader=el('div',{class:'reader'},
     el('div',{class:'reader-top'},toggleMenu,el('a',{href:'#library',class:'back'},'← Back to library'),btn('Refresh chapter',()=>render(),'secondary')),
     title,tools,el('p',{class:'chapter-caption',title:'Word count of the Russian original'},chapterName(selected)+' · '+formatWordCount(wordCount)),
-    warning,paper,notes,el('div',{class:'bottom-nav'},prevBtn(),nextBtn())));
+    warning,paper,el('div',{class:'reading-end'},el('p',{class:'eyebrow'},'END OF CHAPTER'),chapterComplete),
+    notes,el('div',{class:'bottom-nav'},prevBtn(),nextBtn()),progress);
+  main.replaceChildren(reader);
   window.scrollTo({top:0,behavior:'instant'});
+  readerCleanup=attachReaderToolbar(reader,tools,paper,progress,rows.length>0);
+}
+function attachReaderToolbar(reader,toolbar,paper,progress,hasText){
+  let lastY=window.scrollY,travel=0,frame=0,hidden=false;
+  const show=()=>{hidden=false;travel=0;toolbar.classList.remove('toolbar-hidden');};
+  const hide=()=>{hidden=true;travel=0;toolbar.classList.add('toolbar-hidden');};
+  const updateProgress=()=>{
+    if(!hasText){progress.setAttribute('aria-valuenow','0');progress.firstElementChild.style.width='0%';return;}
+    const r=paper.getBoundingClientRect();
+    const viewport=Math.max(1,window.innerHeight);
+    const visible=Math.min(r.height,Math.max(0,viewport-r.top));
+    const value=Math.round(Math.max(0,Math.min(1,visible/Math.max(1,r.height)))*100);
+    progress.setAttribute('aria-valuenow',String(value));
+    progress.firstElementChild.style.width=value+'%';
+  };
+  const update=()=>{
+    frame=0;const y=Math.max(0,window.scrollY),delta=y-lastY;lastY=y;
+    const stickyTop=parseFloat(getComputedStyle(toolbar).top)||0;
+    const atTop=y<30||(!hidden&&toolbar.getBoundingClientRect().top>stickyTop+4);
+    if(atTop)show();
+    else if(delta){
+      travel=(Math.sign(travel)===Math.sign(delta)?travel:0)+delta;
+      if(travel>=24&&!hidden)hide();
+      else if(travel<=-14&&hidden)show();
+    }
+    updateProgress();
+  };
+  const onScroll=()=>{if(!frame)frame=requestAnimationFrame(update);};
+  const onTap=()=>{if(hidden)show();};
+  const onFocus=()=>{if(hidden)show();};
+  const onResize=()=>{show();updateProgress();};
+  window.addEventListener('scroll',onScroll,{passive:true});window.addEventListener('resize',onResize,{passive:true});
+  reader.addEventListener('click',onTap);toolbar.addEventListener('focusin',onFocus);
+  const resizeObserver=typeof ResizeObserver==='function'?new ResizeObserver(updateProgress):null;
+  resizeObserver?.observe(paper);updateProgress();
+  return ()=>{window.removeEventListener('scroll',onScroll);window.removeEventListener('resize',onResize);reader.removeEventListener('click',onTap);toolbar.removeEventListener('focusin',onFocus);resizeObserver?.disconnect();if(frame)cancelAnimationFrame(frame);};
 }
 function changeSize(delta) {state.settings.size=Math.min(32,Math.max(14,state.settings.size+delta));applySettings();persist();}
 function showVocabulary() {
