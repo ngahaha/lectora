@@ -242,21 +242,81 @@ function createWordText(text,context) {
   return fragment;
 }
 let pendingWord=null;
-function openWord(word,context) {
+// The compact, attributed OpenRussian index is served as static JSON from
+// GitHub Pages. Only one small shard is fetched when a reader taps a word.
+// No Supabase dictionary storage or external translation service is required.
+const dictionaryCache=new Map();
+const normalizeLookup=word=>String(word??'').toLocaleLowerCase('ru').replace(/['’\u0301]/g,'').replace(/‑/g,'-').normalize('NFC').trim();
+async function loadDictionaryShard(key){
+  const bucket=String(key.charCodeAt(0)%16).padStart(2,'0');
+  if(dictionaryCache.has(bucket)){
+    const existing=dictionaryCache.get(bucket);
+    dictionaryCache.delete(bucket);dictionaryCache.set(bucket,existing);
+    return existing;
+  }
+  const task=fetch(new URL('./dictionary-'+bucket+'.json?v=1',import.meta.url))
+    .then(r=>{if(!r.ok)throw new Error('Dictionary file unavailable');return r.json();})
+    .then(data=>{if(!data||!Array.isArray(data.e)||!data.f)throw new Error('Invalid dictionary file');return data;})
+    .catch(error=>{dictionaryCache.delete(bucket);throw error;});
+  dictionaryCache.set(bucket,task);
+  while(dictionaryCache.size>4)dictionaryCache.delete(dictionaryCache.keys().next().value);
+  return task;
+}
+async function lookupDictionary(word){
+  const key=normalizeLookup(word);
+  if(!/^[а-яё]+(?:-[а-яё]+)*$/u.test(key))return [];
+  const find=async term=>{
+    const data=await loadDictionaryShard(term);
+    if(!Object.hasOwn(data.f,term))return [];
+    const ids=Array.isArray(data.f[term])?data.f[term]:[data.f[term]];
+    return ids.map(i=>data.e[i]).filter(Boolean).map(([lemma,pos,gloss])=>({lemma,pos,gloss}));
+  };
+  let result=await find(key);
+  if(!result.length&&key.includes('ё'))result=await find(key.replace(/ё/g,'е'));
+  const unique=new Map();
+  for(const entry of result)unique.set(entry.lemma+'\u0000'+entry.pos+'\u0000'+entry.gloss,entry);
+  return [...unique.values()].sort((a,b)=>Number(b.lemma===key)-Number(a.lemma===key));
+}
+const dictionaryResults=document.querySelector('#dictionary-results');
+const saveWordButton=document.querySelector('#word-save');
+function openWord(word,context){
   const key=normalize(word);const existing=state.words.find(w=>w.key===key);
-  pendingWord={word,key,context,existing};
+  const request={word,key,context,existing,matches:[],loading:true};
+  pendingWord=request;
   document.querySelector('#word-heading').textContent=word;
-  document.querySelector('#word-context').textContent='From '+context.title+' · '+context.chapter;
-  document.querySelector('#meaning').value=existing?.meaning||'';
+  document.querySelector('#word-context').textContent=context?.title?'From '+context.title+(context.chapter?' · '+context.chapter:''):'Your vocabulary';
+  dictionaryResults.replaceChildren(el('p',{class:'muted lookup-state',role:'status'},'Looking up this word…'));
+  dictionaryResults.setAttribute('aria-busy','true');saveWordButton.disabled=true;
+  saveWordButton.textContent=existing?'Save word':'Save word';
   modal.returnValue='cancel';
-  modal.showModal();
-  document.querySelector('#meaning').focus();
+  if(!modal.open)modal.showModal();
+  document.querySelector('#word-cancel').focus();
+  lookupDictionary(word).then(matches=>{
+    if(pendingWord!==request||!modal.open)return;
+    request.matches=matches;request.loading=false;
+    dictionaryResults.setAttribute('aria-busy','false');saveWordButton.disabled=false;
+    dictionaryResults.replaceChildren();
+    if(!matches.length){
+      dictionaryResults.append(el('div',{class:'lookup-state'},el('p',{},'No dictionary entry found.'),el('p',{class:'muted'},'You can still save this word for later.')));
+      return;
+    }
+    for(const entry of matches){
+      dictionaryResults.append(el('article',{class:'dictionary-entry'},
+        el('div',{class:'entry-heading'},el('strong',{lang:'ru'},entry.lemma),entry.pos!=='other'?el('span',{class:'entry-pos'},entry.pos):null),
+        el('p',{class:'entry-gloss',lang:'en'},entry.gloss)));
+    }
+  }).catch(()=>{
+    if(pendingWord!==request||!modal.open)return;
+    request.loading=false;dictionaryResults.setAttribute('aria-busy','false');saveWordButton.disabled=false;
+    dictionaryResults.replaceChildren(el('div',{class:'lookup-state'},el('p',{},'Dictionary could not load.'),el('p',{class:'muted'},'Try tapping the word again, or save it without a translation.')));
+  });
 }
 wordForm.addEventListener('submit',event=>{
   if(event.submitter?.value!=='save'||!pendingWord)return;
-  const {word,key,context,existing}=pendingWord;
-  const meaning=document.querySelector('#meaning').value.trim();
-  if(existing){existing.meaning=meaning;}
+  if(pendingWord.loading){event.preventDefault();return;}
+  const {word,key,context,existing,matches}=pendingWord;
+  const meaning=matches.length===1?matches[0].gloss:matches.map(m=>m.lemma+' — '+m.gloss).join('\n');
+  if(existing){if(meaning)existing.meaning=meaning;}
   else state.words.push({word,key,meaning,context,added:new Date().toISOString()});
   persist();flash('Word saved on this device');
   document.querySelectorAll('.word').forEach(button=>{if(normalize(button.textContent)===key)button.classList.add('saved');});
@@ -323,7 +383,7 @@ async function showReader(params,works,chapters,mine,signal) {
   const duplicateCount=[...ords.values()].filter(n=>n>1).length;
   const nullCount=rows.filter(r=>r.paragraph_order==null).length;
   const warning=duplicateCount||nullCount?notice('Source data warning: '+(duplicateCount?duplicateCount+' repeated paragraph positions. ':'')+(nullCount?nullCount+' paragraphs have no position. ':'')+'All records are shown; ties are ordered by record ID.','warning'):null;
-  paper.append(el('p',{class:'reader-instruction'},'Tap a Russian word to save it to your vocabulary. Add your own meaning if you wish.'),
+  paper.append(el('p',{class:'reader-instruction'},'Tap a Russian word for its English dictionary meaning and save it to your vocabulary.'),
     el('div',{class:'parallel-head'},el('span',{},'Russian'),el('span',{},'English')));
   if(!rows.length)paper.append(el('p',{class:'empty'},'No paragraph records are linked to this chapter yet.'));
   for(const r of rows) {
@@ -402,14 +462,14 @@ function showVocabulary() {
     list.replaceChildren();
     if(!rows.length){list.append(el('li',{class:'muted'},'No saved words match. Tap a Russian word in the reader to add it.'));return;}
     for(const w of rows){
-      const meaning=el('p',{class:'muted'},w.meaning||'No meaning added yet');
-      const edit=btn('Edit',()=>{openWord(w.word,w.context);modal.addEventListener('close',draw,{once:true});});
+      const meaning=el('p',{class:'muted saved-meaning'},w.meaning||'No dictionary meaning saved');
+      const edit=btn('View',()=>{openWord(w.word,w.context);modal.addEventListener('close',draw,{once:true});});
       const remove=btn('Remove',()=>{state.words=state.words.filter(v=>v.key!==w.key);persist();draw();flash('Word removed');});
       list.append(el('li',{},el('div',{},el('strong',{lang:'ru'},w.word),meaning,el('p',{class:'muted'},w.context?.title||'')),el('div',{class:'button-pair'},edit,remove)));
     }
   }
   search.addEventListener('input',draw);
-  main.replaceChildren(heading('Vocabulary','Your personal list of Russian words.'),notice('Saved in this browser. Dictionary lookup and account sync are not connected in this first version.'),el('section',{class:'panel'},search,list));draw();
+  main.replaceChildren(heading('Vocabulary','Your personal list of Russian words.'),notice('Saved in this browser. English meanings are from OpenRussian; account sync is not connected yet.'),el('section',{class:'panel'},search,list));draw();
 }
 function showProfile(){
   const theme=el('select',{'aria-label':'Background'},el('option',{value:'light'},'Light'),el('option',{value:'dark'},'Dark'));theme.value=state.settings.theme;

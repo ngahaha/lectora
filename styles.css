@@ -132,3 +132,27 @@ body.theme-dark{--note-bg:#322d24;}
   .chapter-caption{font-size:.8rem;gap:8px}
 }
 @media(prefers-reduced-motion:reduce){.reader-toolbar,.reading-progress-fill{transition:none}}
+
+/* In-page dictionary popup — stays inside the reader on desktop and phones. */
+#word-dialog{max-width:510px;max-height:calc(100dvh - 32px);width:calc(100vw - 32px);padding:22px;overflow:auto}
+#word-dialog .dialog-heading{margin-bottom:6px}
+#word-dialog #word-heading{font-size:clamp(1.7rem,6vw,2.1rem);overflow-wrap:anywhere}
+#word-context{margin-bottom:13px;font-size:.81rem}
+.dictionary-results{max-height:min(46dvh,340px);overflow-y:auto;overscroll-behavior:contain;display:grid;gap:7px;min-height:44px}
+.dictionary-entry{border:1px solid var(--line);border-radius:8px;padding:12px 14px;background:var(--paper)}
+.entry-heading{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:5px}
+.entry-heading strong{font-size:1.13rem;color:var(--green-dark)}
+.entry-pos{font-family:Arial,sans-serif;font-size:.7rem;letter-spacing:.04em;color:var(--muted)}
+.entry-gloss{font-size:1.02rem;line-height:1.54;white-space:pre-wrap;overflow-wrap:anywhere}
+.dictionary-credit{font-size:.72rem;color:var(--muted);margin:12px 0 0;line-height:1.4}
+.dictionary-credit a{color:var(--green-dark);text-decoration:underline;text-underline-offset:2px}
+.lookup-state{padding:10px 0;line-height:1.5}.lookup-state p+p{margin-top:5px}
+#word-dialog .dialog-actions{margin-top:15px}
+.saved-meaning{white-space:pre-wrap;overflow-wrap:anywhere}
+.item-list li>div:first-child{min-width:0}
+@media(max-width:750px){
+  #word-dialog{padding:17px;width:calc(100vw - 26px);max-height:calc(100dvh - 26px);border-radius:12px;margin:auto}
+  .dictionary-results{max-height:min(45dvh,320px)}
+  #word-dialog .dialog-actions{position:sticky;bottom:0;background:var(--card);padding-top:8px}
+  #word-dialog .dialog-actions button{flex:1}
+}

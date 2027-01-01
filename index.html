@@ -6,8 +6,8 @@
   <meta name="color-scheme" content="light dark">
   <meta name="description" content="Lectora — curated Russian literature with English translations.">
   <title>Lectora</title>
-  <link rel="stylesheet" href="./styles.css?v=6">
-  <script type="module" src="./app.js?v=7"></script>
+  <link rel="stylesheet" href="./styles.css?v=8">
+  <script type="module" src="./app.js?v=8"></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -27,13 +27,13 @@
       <main id="main" tabindex="-1" class="main" aria-live="off"><p class="muted" role="status">Opening your library…</p></main>
     </div>
   </div>
-  <dialog id="word-dialog">
+  <dialog id="word-dialog" aria-labelledby="word-heading" aria-describedby="word-context">
     <form method="dialog" id="word-form">
-      <div class="dialog-heading"><div><p class="eyebrow">YOUR VOCABULARY</p><h2 id="word-heading"></h2></div><button class="secondary close" value="cancel" aria-label="Close">×</button></div>
+      <div class="dialog-heading"><div><p class="eyebrow">RUSSIAN–ENGLISH DICTIONARY</p><h2 id="word-heading" lang="ru"></h2></div><button class="secondary close" value="cancel" aria-label="Close">×</button></div>
       <p class="muted" id="word-context"></p>
-      <label for="meaning">English meaning <span class="muted">(optional)</span></label>
-      <input id="meaning" type="text" autocomplete="off" placeholder="Add your own translation">
-      <div class="dialog-actions"><button class="secondary" value="cancel">Cancel</button><button class="primary" value="save">Save word</button></div>
+      <div id="dictionary-results" class="dictionary-results" aria-live="polite" aria-busy="false"></div>
+      <p class="dictionary-credit">Dictionary: <a href="https://en.openrussian.org/dictionary-data" target="_blank" rel="noopener noreferrer">OpenRussian</a> · <a href="./DICTIONARY-ATTRIBUTION.md" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0 attribution</a></p>
+      <div class="dialog-actions"><button class="secondary" id="word-cancel" value="cancel">Cancel</button><button class="primary" id="word-save" value="save">Save word</button></div>
     </form>
   </dialog>
   <div id="toast" role="status" aria-live="polite"></div>
