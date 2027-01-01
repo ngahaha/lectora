@@ -70,6 +70,7 @@ const idString = value => String(value??'');
 const isId = value => /^[1-9][0-9]*$/.test(String(value??''));
 const same = (a,b) => idString(a)===idString(b);
 const workName = w=>w.ru_title?.trim()||w.en_title?.trim()||'Untitled work';
+const authorNames=w=>{const ru=w.ru_author?.trim()||'',en=w.en_author?.trim()||'';return [ru,en&&en.toLocaleLowerCase()!==ru.toLocaleLowerCase()?en:''].filter(Boolean).join(' · ');};
 const chapterName = c=>{
   const n=c.chapter_number??c.chapter_order;
   const title=c.ru_title?.trim()||c.en_title?.trim()||'';
@@ -165,10 +166,9 @@ function selectFilter(label,values) {
 }
 const uniqueValues=(rows,key)=>[...new Set(rows.map(r=>r[key]).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
 function showLibrary(works,chapters) {
-  const author=w=>w.en_author?.trim()||w.ru_author?.trim()||'';
   const readerLink=(w,c,label,aria='Read '+workName(w))=>el('a',{class:'primary',href:'#reader?'+new URLSearchParams({work_id:idString(w.id),...(c?{chapter_id:idString(c.id)}:{})}),'aria-label':aria},label);
   const titleBlock=w=>el('div',{class:'book-title-block'},el('h3',{class:'book-title',lang:'ru'},workName(w)),
-    w.en_title?el('p',{class:'book-subtitle'},w.en_title):null,author(w)?el('p',{class:'book-author'},author(w)):null);
+    w.en_title?el('p',{class:'book-subtitle'},w.en_title):null,authorNames(w)?el('p',{class:'book-author'},authorNames(w)):null);
   const search=el('input',{type:'search',placeholder:'Search titles, authors and summaries','aria-label':'Search books'});
   const level=selectFilter('All levels',uniqueValues(works,'difficulty'));
   const genre=selectFilter('All genres',uniqueValues(works,'type'));
@@ -317,7 +317,7 @@ async function showReader(params,works,chapters,mine,signal) {
   const tools=el('div',{class:'tools panel reader-toolbar',role:'region','aria-label':'Reading controls'},
     control('Chapter',chapterSelect,'chapters'),control('Reading mode',modeSelect,'mode'),control('Text size',textControls),control('Background',themeButton));
   const progress=el('div',{class:'reading-progress',role:'progressbar','aria-label':'Chapter reading progress','aria-valuemin':'0','aria-valuemax':'100','aria-valuenow':'0'},el('div',{class:'reading-progress-fill'}));
-  const title=el('div',{class:'reader-heading'},el('div',{class:'badges'},badge(work.difficulty),badge(work.type)),el('h1',{lang:'ru'},workName(work)),work.en_title?el('p',{class:'book-subtitle',lang:'en'},work.en_title):null,work.ru_author||work.en_author?el('p',{class:'byline'},[work.ru_author,work.en_author].filter(Boolean).join(' · ')):null);
+  const title=el('div',{class:'reader-heading'},el('div',{class:'badges'},badge(work.difficulty),badge(work.type)),el('h1',{lang:'ru'},workName(work)),work.en_title?el('p',{class:'book-subtitle',lang:'en'},work.en_title):null,authorNames(work)?el('p',{class:'byline'},authorNames(work)):null);
   const ords=new Map();
   for(const r of rows) if(r.paragraph_order!=null)ords.set(r.paragraph_order,(ords.get(r.paragraph_order)||0)+1);
   const duplicateCount=[...ords.values()].filter(n=>n>1).length;
