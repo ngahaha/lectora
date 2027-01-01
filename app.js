@@ -1,0 +1,359 @@
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js';
+
+const main = document.querySelector('#main');
+const rail = document.querySelector('#rail');
+const shell = document.querySelector('.shell');
+const mobileNav = document.querySelector('#mobile-nav');
+const modal = document.querySelector('#word-dialog');
+const wordForm = document.querySelector('#word-form');
+const toast = document.querySelector('#toast');
+const KEY = 'lectora-v1-local';
+const modes = { parallel: 'Parallel', russian: 'Russian only', english: 'English only', reveal: 'Reveal translation' };
+const defaultState = () => ({ settings:{size:19,theme:'light',mode:'parallel'}, words:[], notes:{}, completed:{}, recent:{} });
+let storageOK = true;
+let state = defaultState();
+try {
+  const saved = JSON.parse(localStorage.getItem(KEY) || '{}');
+  state = { ...state, ...saved, settings:{ ...state.settings, ...saved.settings } };
+} catch { storageOK = false; }
+if (!Array.isArray(state.words)) state.words = [];
+for (const k of ['notes','completed','recent']) if (!state[k] || typeof state[k] !== 'object') state[k] = {};
+if (!modes[state.settings.mode]) state.settings.mode = 'parallel';
+state.settings.size = Math.min(32,Math.max(14,Number(state.settings.size)||19));
+
+function persist() {
+  try { localStorage.setItem(KEY, JSON.stringify(state)); storageOK = true; }
+  catch { storageOK = false; flash('Browser storage is unavailable. Changes are temporary.'); }
+}
+function flash(message) {
+  toast.textContent = message; toast.classList.add('visible');
+  clearTimeout(flash.timer); flash.timer=setTimeout(()=>toast.classList.remove('visible'),3200);
+}
+function el(tag, attrs={}, ...children) {
+  const node=document.createElement(tag);
+  for(const [key,value] of Object.entries(attrs)) {
+    if(value===undefined||value===null||value===false) continue;
+    if(key==='class') node.className=value;
+    else if(key==='text') node.textContent=value;
+    else if(key.startsWith('on') && typeof value==='function') node.addEventListener(key.slice(2),value);
+    else if(key==='disabled'||key==='hidden'||key==='checked') node[key]=Boolean(value);
+    else node.setAttribute(key,String(value));
+  }
+  for(const child of children.flat(Infinity)) {
+    if(child===null||child===undefined||child===false) continue;
+    node.append(child instanceof Node?child:document.createTextNode(String(child)));
+  }
+  return node;
+}
+function btn(text, fn, cls='secondary', attrs={}) {
+  return el('button',{type:'button',class:cls,onclick:fn,...attrs},text);
+}
+function badge(t) { return t?el('span',{class:'badge'},t):null; }
+function heading(title, description) {
+  return el('div',{class:'page-heading'},el('h1',{},title),description?el('p',{class:'muted'},description):null);
+}
+function notice(text, className='') { return el('div',{class:'notice '+className,role:className==='error'?'alert':'status'},text); }
+function loading(text) { main.replaceChildren(el('p',{class:'muted',role:'status'},text)); }
+function errorView(message) {
+  main.replaceChildren(heading('Unable to load','Your Bubble site and database have not been changed.'),notice(message,'error'),btn('Try again',()=>render(),'primary'));
+}
+function applySettings() {
+  document.body.classList.toggle('theme-dark',state.settings.theme==='dark');
+  document.documentElement.style.setProperty('--reader-size',state.settings.size+'px');
+}
+applySettings();
+
+const WORK_FIELDS='id,ru_title,en_title,ru_author,en_author,difficulty,summary,type';
+const CHAPTER_FIELDS='id,work_id,chapter_number,chapter_order,ru_title,en_title';
+const PARAGRAPH_FIELDS='id,work_id,chapter_id,paragraph_order,original_text,translated_text,key_vocab';
+const idString = value => String(value??'');
+const isId = value => /^[1-9][0-9]*$/.test(String(value??''));
+const same = (a,b) => idString(a)===idString(b);
+const workName = w=>w.ru_title?.trim()||w.en_title?.trim()||'Untitled work';
+const chapterName = c=>{
+  const n=c.chapter_number??c.chapter_order;
+  const title=c.ru_title?.trim()||c.en_title?.trim()||'';
+  return n!=null?'Chapter '+n+(title?' · '+title:''):title||'Chapter';
+};
+const keyFor = (work,chapter)=>idString(work)+':'+idString(chapter);
+const normalize = word=>word.toLocaleLowerCase('ru').normalize('NFC');
+let worksCache=null, chaptersCache=null, catalogTask=null;
+async function requestRows(table, filters, signal) {
+  const rows=[]; const size=500;
+  for(let offset=0;;) {
+    const url=new URL(SUPABASE_URL+'/rest/v1/'+table);
+    for(const [k,v] of Object.entries({...filters,limit:size,offset})) url.searchParams.set(k,v);
+    let response;
+    try {
+      response=await fetch(url,{headers:{apikey:SUPABASE_PUBLISHABLE_KEY,Accept:'application/json'},signal,cache:'no-store'});
+    } catch (e) {
+      if(e.name==='AbortError') throw e;
+      throw new Error('Could not reach Supabase. Check your internet connection and whether your free project is active.');
+    }
+    if(!response.ok) throw new Error('Supabase returned HTTP '+response.status+'. Check this table’s read access policies and project status.');
+    const data=await response.json();
+    if(!Array.isArray(data)) throw new Error('Unexpected data response.');
+    rows.push(...data);
+    if(data.length<size) return rows;
+    offset+=data.length;
+  }
+}
+async function catalog() {
+  if(worksCache&&chaptersCache) return {works:worksCache,chapters:chaptersCache};
+  if(!catalogTask) catalogTask=Promise.all([
+    requestRows('literary_works',{select:WORK_FIELDS,order:'id.asc'}),
+    requestRows('literary_chapters',{select:CHAPTER_FIELDS,order:'work_id.asc,chapter_order.asc.nullslast,id.asc'})
+  ]).then(([works,chapters])=>{
+    worksCache=works;chaptersCache=chapters;return {works,chapters};
+  }).finally(()=>{catalogTask=null;});
+  return catalogTask;
+}
+function workChapters(chapters, workId) { return chapters.filter(c=>same(c.work_id,workId)); }
+function finishedWork(work,chapters) {
+  const own=workChapters(chapters,work.id);
+  return own.length>0&&own.every(c=>state.completed[keyFor(work.id,c.id)]);
+}
+function navReader(workId,chapterId) {
+  const params=new URLSearchParams({work_id:idString(workId)});
+  if(isId(chapterId)) params.set('chapter_id',idString(chapterId));
+  location.hash='reader?'+params;
+}
+function refreshCatalog() { worksCache=null;chaptersCache=null;return render(); }
+function navigate(route){location.hash=route;}
+function closeMobileNav(){rail.classList.remove('open');mobileNav.setAttribute('aria-expanded','false');}
+mobileNav.addEventListener('click',()=>{let open=rail.classList.toggle('open');mobileNav.setAttribute('aria-expanded',String(open));});
+document.querySelector('.navigation').addEventListener('click',closeMobileNav);
+
+let renderCount=0, controller=null;
+async function render() {
+  const mine=++renderCount;
+  if(controller)controller.abort();
+  controller=new AbortController();
+  const signal=controller.signal;
+  const [route,query='']=location.hash.slice(1).split('?');
+  const current=['library','reader','vocabulary','profile','studio'].includes(route)?route:'library';
+  if(current!=='reader')shell.classList.remove('sidebar-hidden');
+  document.querySelectorAll('[data-route]').forEach(a=>{
+    const active=a.dataset.route===(current==='reader'?'library':current);
+    a.classList.toggle('active',active);
+    if(active)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');
+  });
+  document.title=(current==='reader'?'Reader':current==='studio'?'Library studio':current[0].toUpperCase()+current.slice(1))+' · Lectora';
+  closeMobileNav();
+  if(current==='vocabulary'){showVocabulary();return;}
+  if(current==='profile'){showProfile();return;}
+  loading(current==='reader'?'Opening the chapter…':'Loading your library…');
+  try {
+    const {works,chapters}=await catalog();
+    if(mine!==renderCount)return;
+    if(current==='reader') await showReader(new URLSearchParams(query),works,chapters,mine,signal);
+    else if(current==='studio') showStudio(works,chapters,mine,signal);
+    else showLibrary(works,chapters);
+  } catch(e) { if(mine===renderCount&&e.name!=='AbortError')errorView(e.message); }
+}
+function stat(glyph,label,value) {
+  return el('div',{class:'stat'},el('span',{class:'glyph','aria-hidden':'true'},glyph),el('span',{class:'label'},label),el('strong',{},String(value)));
+}
+function selectFilter(label,values) {
+  const select=el('select',{'aria-label':label},el('option',{value:''},label));
+  values.forEach(v=>select.append(el('option',{value:v},v)));
+  return select;
+}
+const uniqueValues=(rows,key)=>[...new Set(rows.map(r=>r[key]).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
+function showLibrary(works,chapters) {
+  const search=el('input',{type:'search',placeholder:'Search titles and summaries','aria-label':'Search books'});
+  const level=selectFilter('All levels',uniqueValues(works,'difficulty'));
+  const genre=selectFilter('All genres',uniqueValues(works,'type'));
+  const grid=el('div',{class:'book-grid'});
+  const count=el('span',{class:'muted','aria-live':'polite'});
+  function filter() {
+    const term=search.value.trim().toLocaleLowerCase();
+    const found=works.filter(w=>
+      (!term||[w.ru_title,w.en_title,w.ru_author,w.en_author,w.summary].some(v=>v?.toLocaleLowerCase().includes(term)))&&
+      (!level.value||w.difficulty===level.value)&&(!genre.value||w.type===genre.value)
+    );
+    grid.replaceChildren();
+    count.textContent=found.length+' '+(found.length===1?'text':'texts');
+    if(!found.length) {grid.append(el('div',{class:'empty'},'No texts match these filters.'));return;}
+    for(const w of found) {
+      const owned=workChapters(chapters,w.id);
+      const last=state.recent[idString(w.id)];
+      const target=owned.find(c=>same(c.id,last))||owned[0];
+      const read=el('a',{class:'primary',href:'#reader?'+new URLSearchParams({work_id:idString(w.id),...(target?{chapter_id:idString(target.id)}:{})}),'aria-label':'Read '+workName(w)},last?'Continue':'Read');
+      grid.append(el('article',{class:'card'},
+        el('div',{class:'badges'},badge(w.difficulty),badge(w.type),finishedWork(w,chapters)?badge('Completed'):null),
+        el('div',{},el('h3',{class:'book-title',lang:'ru'},workName(w)),w.en_title?el('p',{class:'book-subtitle'},w.en_title):null),
+        w.summary?el('p',{class:'summary'},w.summary):null,
+        el('div',{class:'card-footer'},el('small',{},owned.length+' '+(owned.length===1?'chapter':'chapters')),read)));
+    }
+  }
+  search.addEventListener('input',filter);level.addEventListener('change',filter);genre.addEventListener('change',filter);
+  main.replaceChildren(heading('Library','Curated Russian texts with English translations. Pick one to start reading.'),
+    el('section',{class:'stats','aria-label':'Reading statistics'},stat('▥','Texts in library',works.length),stat('▤','Words saved',state.words.length),stat('✓','Texts completed',works.filter(w=>finishedWork(w,chapters)).length)),
+    el('h2',{class:'browse-heading'},'Browse texts'),
+    el('div',{class:'filters'},search,level,genre),grid,el('div',{class:'card-footer',style:'margin-top:16px'},count,btn('Refresh library',refreshCatalog,'secondary')));
+  filter();
+}
+function createWordText(text,context) {
+  const fragment=document.createDocumentFragment();
+  const chunks=String(text||'').split(/([\p{Script=Cyrillic}]+(?:[-‑][\p{Script=Cyrillic}]+)*)/gu);
+  for(const part of chunks) {
+    if(!part)continue;
+    if(/^[\p{Script=Cyrillic}]/u.test(part)) {
+      const key=normalize(part); const saved=state.words.some(w=>w.key===key);
+      fragment.append(el('button',{class:'word'+(saved?' saved':''),type:'button',onclick:()=>openWord(part,context),'aria-label':'Save Russian word '+part},part));
+    } else fragment.append(document.createTextNode(part));
+  }
+  return fragment;
+}
+let pendingWord=null;
+function openWord(word,context) {
+  const key=normalize(word);const existing=state.words.find(w=>w.key===key);
+  pendingWord={word,key,context,existing};
+  document.querySelector('#word-heading').textContent=word;
+  document.querySelector('#word-context').textContent='From '+context.title+' · '+context.chapter;
+  document.querySelector('#meaning').value=existing?.meaning||'';
+  modal.returnValue='cancel';
+  modal.showModal();
+  document.querySelector('#meaning').focus();
+}
+wordForm.addEventListener('submit',event=>{
+  if(event.submitter?.value!=='save'||!pendingWord)return;
+  const {word,key,context,existing}=pendingWord;
+  const meaning=document.querySelector('#meaning').value.trim();
+  if(existing){existing.meaning=meaning;}
+  else state.words.push({word,key,meaning,context,added:new Date().toISOString()});
+  persist();flash('Word saved on this device');
+  document.querySelectorAll('.word').forEach(button=>{if(normalize(button.textContent)===key)button.classList.add('saved');});
+});
+modal.addEventListener('close',()=>{pendingWord=null;});
+modal.addEventListener('click',event=>{if(event.target===modal)modal.close();});
+
+async function showReader(params,works,chapters,mine,signal) {
+  const workId=params.get('work_id'),requested=params.get('chapter_id');
+  const work=isId(workId)?works.find(w=>same(w.id,workId)):null;
+  if(!work){main.replaceChildren(heading('Text not found','Choose a book from the library.'),btn('Back to library',()=>navigate('library'),'primary'));return;}
+  const own=workChapters(chapters,work.id);
+  if(!own.length){main.replaceChildren(heading(workName(work),'No chapters have been added to this work yet.'),btn('Back to library',()=>navigate('library')));return;}
+  const selected=requested?own.find(c=>same(c.id,requested)):own.find(c=>same(c.id,state.recent[idString(work.id)]))||own[0];
+  if(!selected){main.replaceChildren(heading(workName(work),'This chapter does not belong to the selected work.'),btn('Open first chapter',()=>navReader(work.id,own[0].id),'primary'),btn('Back to library',()=>navigate('library')));return;}
+  const index=own.findIndex(c=>same(c.id,selected.id));
+  const rows=await requestRows('literary_paragraphs',{select:PARAGRAPH_FIELDS,work_id:'eq.'+work.id,chapter_id:'eq.'+selected.id,order:'paragraph_order.asc.nullslast,id.asc'},signal);
+  if(renderCount!==mine)return;
+  document.title=(work.en_title||workName(work))+' · Lectora';
+  const ck=keyFor(work.id,selected.id);
+  state.recent[idString(work.id)]=idString(selected.id);persist();
+  if(!requested)history.replaceState(null,'','#reader?'+new URLSearchParams({work_id:idString(work.id),chapter_id:idString(selected.id)}));
+  const chapterSelect=el('select',{id:'chapters','aria-label':'Chapter'});
+  own.forEach(c=>chapterSelect.append(el('option',{value:idString(c.id)},chapterName(c))));
+  chapterSelect.value=idString(selected.id);
+  chapterSelect.addEventListener('change',()=>navReader(work.id,chapterSelect.value));
+  const modeSelect=el('select',{id:'mode','aria-label':'Reading mode'});
+  Object.entries(modes).forEach(([value,label])=>modeSelect.append(el('option',{value},label)));
+  modeSelect.value=state.settings.mode;
+  const paper=el('section',{class:'reader-paper mode-'+state.settings.mode,'aria-label':'Chapter text'});
+  modeSelect.addEventListener('change',()=>{state.settings.mode=modeSelect.value;persist();paper.className='reader-paper mode-'+state.settings.mode;});
+  const textControls=el('div',{class:'button-pair'},btn('A−',()=>changeSize(-1),'secondary',{'aria-label':'Decrease text size'}),btn('A+',()=>changeSize(1),'secondary',{'aria-label':'Increase text size'}));
+  const themeButton=btn(state.settings.theme==='dark'?'☀ Light background':'☾ Dark background',()=>{
+    state.settings.theme=state.settings.theme==='dark'?'light':'dark';applySettings();persist();themeButton.textContent=state.settings.theme==='dark'?'☀ Light background':'☾ Dark background';
+  });
+  const control=(label,content,id)=>el('div',{class:'control'},id?el('label',{for:id},label):el('span',{class:'label'},label),content);
+  const chapterComplete=btn(state.completed[ck]?'✓ Completed':'✓ Mark as completed',()=>{
+    if(state.completed[ck])delete state.completed[ck];else state.completed[ck]=true;
+    persist();chapterComplete.textContent=state.completed[ck]?'✓ Completed':'✓ Mark as completed';chapterComplete.setAttribute('aria-pressed',String(!!state.completed[ck]));
+    flash(state.completed[ck]?'Chapter marked as completed':'Chapter marked as unread');
+  },'primary complete',{'aria-pressed':String(!!state.completed[ck])});
+  const previous=()=>navReader(work.id,own[index-1].id);
+  const next=()=>navReader(work.id,own[index+1].id);
+  const prevBtn=()=>btn('‹ Previous',previous,'secondary',{disabled:index===0,'aria-label':'Previous chapter'});
+  const nextBtn=()=>btn('Next ›',next,'secondary',{disabled:index===own.length-1,'aria-label':'Next chapter'});
+  const tools=el('div',{class:'tools panel'},
+    control('Chapter',chapterSelect,'chapters'),control('Reading mode',modeSelect,'mode'),control('Text size',textControls),control('Background',themeButton),
+    el('div',{class:'control'},el('span',{class:'label'},'Navigate'),el('div',{class:'button-pair'},prevBtn(),nextBtn())),chapterComplete);
+  const title=el('div',{class:'reader-heading'},el('div',{class:'badges'},badge(work.difficulty),badge(work.type)),el('h1',{lang:'ru'},workName(work)),work.en_title?el('p',{class:'book-subtitle',lang:'en'},work.en_title):null,work.ru_author||work.en_author?el('p',{class:'byline'},[work.ru_author,work.en_author].filter(Boolean).join(' · ')):null);
+  const ords=new Map();
+  for(const r of rows) if(r.paragraph_order!=null)ords.set(r.paragraph_order,(ords.get(r.paragraph_order)||0)+1);
+  const duplicateCount=[...ords.values()].filter(n=>n>1).length;
+  const nullCount=rows.filter(r=>r.paragraph_order==null).length;
+  const warning=duplicateCount||nullCount?notice('Source data warning: '+(duplicateCount?duplicateCount+' repeated paragraph positions. ':'')+(nullCount?nullCount+' paragraphs have no position. ':'')+'All records are shown; ties are ordered by record ID.','warning'):null;
+  paper.append(el('p',{class:'reader-instruction'},'Tap a Russian word to save it to your vocabulary. Add your own meaning if you wish.'),
+    el('div',{class:'parallel-head'},el('span',{},'Russian'),el('span',{},'English')));
+  if(!rows.length)paper.append(el('p',{class:'empty'},'No paragraph records are linked to this chapter yet.'));
+  for(const r of rows) {
+    const context={title:workName(work),chapter:chapterName(selected),workId:idString(work.id),chapterId:idString(selected.id)};
+    const rus=el('div',{class:'paragraph-text original',lang:'ru'},createWordText(r.original_text,context));
+    const eng=el('div',{class:'paragraph-text translation',lang:'en'},r.translated_text||'');
+    const reveal=btn('Show translation',()=>{
+      eng.classList.toggle('revealed');const is=eng.classList.contains('revealed');reveal.textContent=is?'Hide translation':'Show translation';reveal.setAttribute('aria-expanded',String(is));
+    },'secondary reveal-button',{'aria-expanded':'false'});
+    const row=el('div',{class:'paragraph-row','data-paragraph-id':idString(r.id),'data-paragraph-order':idString(r.paragraph_order)},rus,eng,reveal);
+    paper.append(row);
+  }
+  const noteText=el('textarea',{placeholder:'Write your notes about this text…','aria-label':'Notes for this chapter'});
+  noteText.value=state.notes[ck]||'';
+  const saveNotes=()=>{state.notes[ck]=noteText.value;persist();flash('Notes saved on this device');};
+  // Drafts are stored locally as you type to prevent accidental loss.
+  noteText.addEventListener('input',()=>{state.notes[ck]=noteText.value;persist();});
+  const notes=el('section',{class:'panel notes'},el('h2',{},'My notes'),el('p',{class:'muted'},'Private to this browser. Not synced across devices yet.'),noteText,btn('Save notes',saveNotes,'primary'));
+  const toggleMenu=btn(shell.classList.contains('sidebar-hidden')?'Show menu':'Hide menu',()=>{
+    const hidden=shell.classList.toggle('sidebar-hidden');toggleMenu.textContent=hidden?'Show menu':'Hide menu';toggleMenu.setAttribute('aria-expanded',String(!hidden));
+  },'secondary desktop-only',{'aria-controls':'rail','aria-expanded':String(!shell.classList.contains('sidebar-hidden'))});
+  main.replaceChildren(el('div',{class:'reader'},
+    el('div',{class:'reader-top'},toggleMenu,el('a',{href:'#library',class:'back'},'← Back to library'),btn('Refresh chapter',()=>render(),'secondary')),
+    title,tools,el('p',{class:'chapter-caption'},chapterName(selected)+' · '+rows.length+' '+(rows.length===1?'paragraph':'paragraphs')),
+    warning,paper,notes,el('div',{class:'bottom-nav'},prevBtn(),nextBtn())));
+  window.scrollTo({top:0,behavior:'instant'});
+}
+function changeSize(delta) {state.settings.size=Math.min(32,Math.max(14,state.settings.size+delta));applySettings();persist();}
+function showVocabulary() {
+  const list=el('ul',{class:'item-list'});const search=el('input',{type:'search',placeholder:'Search your words','aria-label':'Search vocabulary'});
+  function draw(){
+    const term=search.value.trim().toLocaleLowerCase();
+    const rows=[...state.words].reverse().filter(w=>!term||[w.word,w.meaning].some(v=>v?.toLocaleLowerCase().includes(term)));
+    list.replaceChildren();
+    if(!rows.length){list.append(el('li',{class:'muted'},'No saved words match. Tap a Russian word in the reader to add it.'));return;}
+    for(const w of rows){
+      const meaning=el('p',{class:'muted'},w.meaning||'No meaning added yet');
+      const edit=btn('Edit',()=>{openWord(w.word,w.context);modal.addEventListener('close',draw,{once:true});});
+      const remove=btn('Remove',()=>{state.words=state.words.filter(v=>v.key!==w.key);persist();draw();flash('Word removed');});
+      list.append(el('li',{},el('div',{},el('strong',{lang:'ru'},w.word),meaning,el('p',{class:'muted'},w.context?.title||'')),el('div',{class:'button-pair'},edit,remove)));
+    }
+  }
+  search.addEventListener('input',draw);
+  main.replaceChildren(heading('Vocabulary','Your personal list of Russian words.'),notice('Saved in this browser. Dictionary lookup and account sync are not connected in this first version.'),el('section',{class:'panel'},search,list));draw();
+}
+function showProfile(){
+  const theme=el('select',{'aria-label':'Background'},el('option',{value:'light'},'Light'),el('option',{value:'dark'},'Dark'));theme.value=state.settings.theme;
+  theme.addEventListener('change',()=>{state.settings.theme=theme.value;applySettings();persist();});
+  const mode=el('select',{'aria-label':'Reading mode'},Object.entries(modes).map(([v,l])=>el('option',{value:v},l)));mode.value=state.settings.mode;
+  mode.addEventListener('change',()=>{state.settings.mode=mode.value;persist();});
+  main.replaceChildren(heading('Profile','Your reading preferences'),notice('This version uses local browser storage, not a user account. Your notes, words and progress are not synced.'),
+    el('section',{class:'panel'},el('h2',{},'Reading preferences'),el('div',{class:'filters'},theme,mode,el('div',{class:'button-pair'},btn('A−',()=>changeSize(-1)),btn('A+',()=>changeSize(1))))),
+    el('section',{class:'stats'},stat('▤','Words saved',state.words.length),stat('✓','Chapters completed',Object.keys(state.completed).length),stat('✎','Chapters with notes',Object.values(state.notes).filter(Boolean).length)));
+}
+async function showStudio(works,chapters,mine,signal){
+  const panel=el('section',{class:'panel'},el('h2',{},'Current catalog'),el('p',{class:'muted',role:'status'},'Checking chapter records…'));
+  main.replaceChildren(heading('Library studio','Read-only catalog overview'),notice('Manage or edit literary content in your existing Supabase Table Editor. This first version never writes to the database.'),panel);
+  try{
+    const rows=await requestRows('literary_paragraphs',{select:'id,work_id,chapter_id,paragraph_order',order:'id.asc'},signal);
+    if(mine!==renderCount)return;
+    const list=el('ul',{class:'item-list'});
+    for(const work of works) {
+      const own=workChapters(chapters,work.id);
+      const total=rows.filter(r=>same(r.work_id,work.id));
+      for(const chapter of own){
+        const matching=total.filter(r=>same(r.chapter_id,chapter.id));
+        const count=new Map();for(const r of matching)if(r.paragraph_order!=null)count.set(r.paragraph_order,(count.get(r.paragraph_order)||0)+1);
+        const duplicates=[...count.values()].filter(n=>n>1).length;
+        list.append(el('li',{},el('div',{},el('strong',{},workName(work)+' · '+chapterName(chapter)),el('p',{class:'muted'},matching.length+' paragraphs'+(duplicates?' · '+duplicates+' repeated positions':''))),el('a',{class:'secondary',href:'#reader?'+new URLSearchParams({work_id:idString(work.id),chapter_id:idString(chapter.id)})},'Preview')));
+      }
+      if(!own.length)list.append(el('li',{},workName(work)+' · No chapters'));
+      const unmapped=total.filter(r=>!own.some(c=>same(c.id,r.chapter_id))).length;
+      if(unmapped)list.append(el('li',{class:'muted'},unmapped+' paragraph records do not match a chapter in '+workName(work)));
+    }
+    panel.replaceChildren(el('h2',{},'Current catalog'),list,btn('Refresh data',refreshCatalog));
+  }catch(e){if(mine===renderCount&&e.name!=='AbortError')panel.append(notice(e.message,'error'));}
+}
+window.addEventListener('hashchange',()=>{render();window.scrollTo(0,0);});
+if(!location.hash)history.replaceState(null,'','#library');
+render();
