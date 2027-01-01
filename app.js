@@ -77,6 +77,9 @@ const chapterName = c=>{
 };
 const keyFor = (work,chapter)=>idString(work)+':'+idString(chapter);
 const normalize = word=>word.toLocaleLowerCase('ru').normalize('NFC');
+// Count only the original text so translations do not inflate reading length.
+const countWords=text=>(String(text??'').match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:[-‑'’][\p{L}\p{N}][\p{L}\p{M}\p{N}]*)*/gu)||[]).length;
+const formatWordCount=count=>new Intl.NumberFormat('en-US').format(count)+' '+(count===1?'word':'words');
 let worksCache=null, chaptersCache=null, catalogTask=null;
 async function requestRows(table, filters, signal) {
   const rows=[]; const size=500;
@@ -240,6 +243,7 @@ async function showReader(params,works,chapters,mine,signal) {
   const index=own.findIndex(c=>same(c.id,selected.id));
   const rows=await requestRows('literary_paragraphs',{select:PARAGRAPH_FIELDS,work_id:'eq.'+work.id,chapter_id:'eq.'+selected.id,order:'paragraph_order.asc.nullslast,id.asc'},signal);
   if(renderCount!==mine)return;
+  const wordCount=rows.reduce((total,row)=>total+countWords(row.original_text),0);
   document.title=(work.en_title||workName(work))+' · Lectora';
   const ck=keyFor(work.id,selected.id);
   state.recent[idString(work.id)]=idString(selected.id);persist();
@@ -300,7 +304,7 @@ async function showReader(params,works,chapters,mine,signal) {
   },'secondary desktop-only',{'aria-controls':'rail','aria-expanded':String(!shell.classList.contains('sidebar-hidden'))});
   main.replaceChildren(el('div',{class:'reader'},
     el('div',{class:'reader-top'},toggleMenu,el('a',{href:'#library',class:'back'},'← Back to library'),btn('Refresh chapter',()=>render(),'secondary')),
-    title,tools,el('p',{class:'chapter-caption'},chapterName(selected)+' · '+rows.length+' '+(rows.length===1?'paragraph':'paragraphs')),
+    title,tools,el('p',{class:'chapter-caption',title:'Word count of the Russian original'},chapterName(selected)+' · '+formatWordCount(wordCount)),
     warning,paper,notes,el('div',{class:'bottom-nav'},prevBtn(),nextBtn())));
   window.scrollTo({top:0,behavior:'instant'});
 }
