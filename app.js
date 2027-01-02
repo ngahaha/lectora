@@ -9,7 +9,7 @@ const wordForm = document.querySelector('#word-form');
 const toast = document.querySelector('#toast');
 const KEY = 'lectora-v1-local';
 const modes = { parallel: 'Parallel', russian: 'Russian only', english: 'English only', reveal: 'Reveal translation', study: 'Study' };
-const defaultState = () => ({ settings:{size:19,theme:'light',mode:'parallel',libraryView:'cards'}, words:[], notes:{}, completed:{}, recent:{}, recentAt:{} });
+const defaultState = () => ({ settings:{size:19,theme:'light',mode:'parallel',libraryView:'cards'}, words:[], notes:{}, completed:{}, recent:{}, recentAt:{}, hiddenRecent:{} });
 let storageOK = true;
 let state = defaultState();
 try {
@@ -17,7 +17,7 @@ try {
   state = { ...state, ...saved, settings:{ ...state.settings, ...saved.settings } };
 } catch { storageOK = false; }
 if (!Array.isArray(state.words)) state.words = [];
-for (const k of ['notes','completed','recent','recentAt']) if (!state[k] || typeof state[k] !== 'object') state[k] = {};
+for (const k of ['notes','completed','recent','recentAt','hiddenRecent']) if (!state[k] || typeof state[k] !== 'object') state[k] = {};
 if (!modes[state.settings.mode]) state.settings.mode = 'parallel';
 state.settings.size = Math.min(32,Math.max(14,Number(state.settings.size)||19));
 
@@ -184,22 +184,31 @@ function showLibrary(works,chapters) {
     viewButtons.push(btn(label,()=>setView(view),'secondary view-option',{'data-view':view,'aria-label':label+' view','aria-pressed':'false'}));
   }
   setView(state.settings.libraryView==='list'?'list':'cards');
-  const current=works.filter(w=>isId(state.recent[idString(w.id)])&&!finishedWork(w,chapters))
-    .map(w=>({w,chapter:workChapters(chapters,w.id).find(c=>same(c.id,state.recent[idString(w.id)]))}))
-    .filter(x=>x.chapter).sort((a,b)=>(state.recentAt[idString(b.w.id)]||0)-(state.recentAt[idString(a.w.id)]||0)).slice(0,3);
-  const continuation=el('section',{class:'continue-section','aria-label':'Continue reading'},
-    el('div',{class:'section-title'},el('h2',{},'Continue reading'),el('span',{class:'eyebrow'},'YOUR READING TABLE')));
-  if(current.length){
-    const shelf=el('div',{class:'continue-grid'});
-    for(const {w,chapter} of current){
-      const owned=workChapters(chapters,w.id);
-      const idx=owned.findIndex(c=>same(c.id,chapter.id));
-      shelf.append(el('article',{class:'continue-card'},el('div',{class:'continue-content'},el('p',{class:'eyebrow'},'CHAPTER '+(idx+1)+' OF '+owned.length),
-      titleBlock(w),el('p',{class:'resume-detail'},chapterName(chapter))),
-      readerLink(w,chapter,'Continue reading →','Continue reading '+workName(w))));
-    }
-    continuation.append(shelf);
-  } else continuation.append(el('p',{class:'continue-empty muted'},'Open a text from the collection. Your next reading session will begin here.'));
+  const continuation=el('section',{class:'continue-section','aria-label':'Continue reading'});
+  function renderContinuation(){
+    const current=works.filter(w=>isId(state.recent[idString(w.id)])&&!state.hiddenRecent[idString(w.id)]&&!finishedWork(w,chapters))
+      .map(w=>({w,chapter:workChapters(chapters,w.id).find(c=>same(c.id,state.recent[idString(w.id)]))}))
+      .filter(x=>x.chapter).sort((a,b)=>(state.recentAt[idString(b.w.id)]||0)-(state.recentAt[idString(a.w.id)]||0)).slice(0,3);
+    continuation.replaceChildren(el('div',{class:'section-title'},el('h2',{tabindex:'-1'},'Continue reading'),el('span',{class:'eyebrow'},'YOUR READING TABLE')));
+    if(current.length){
+      const shelf=el('div',{class:'continue-grid'});
+      for(const {w,chapter} of current){
+        const owned=workChapters(chapters,w.id);
+        const idx=owned.findIndex(c=>same(c.id,chapter.id));
+        const remove=btn('Remove',()=>{
+          state.hiddenRecent[idString(w.id)]=true;
+          persist();renderContinuation();
+          continuation.querySelector('h2')?.focus({preventScroll:true});
+          if(storageOK)flash('Removed from Continue reading. Your progress is kept.');
+        },'remove-recent',{'aria-label':'Remove '+workName(w)+' from Continue reading','title':'Hide from Continue reading; keep reading progress'});
+        shelf.append(el('article',{class:'continue-card'},
+          el('div',{class:'continue-content'},el('p',{class:'eyebrow'},'CHAPTER '+(idx+1)+' OF '+owned.length),titleBlock(w),el('p',{class:'resume-detail'},chapterName(chapter))),
+          el('div',{class:'continue-actions'},readerLink(w,chapter,'Continue reading →','Continue reading '+workName(w)),remove)));
+      }
+      continuation.append(shelf);
+    } else continuation.append(el('p',{class:'continue-empty muted'},'Open a text from the collection. Your next reading session will begin here.'));
+  }
+  renderContinuation();
   function filter() {
     const term=search.value.trim().toLocaleLowerCase();
     const found=works.filter(w=>
@@ -338,7 +347,7 @@ async function showReader(params,works,chapters,mine,signal) {
   const wordCount=rows.reduce((total,row)=>total+countWords(row.original_text),0);
   document.title=(work.en_title||workName(work))+' · Lectora';
   const ck=keyFor(work.id,selected.id);
-  state.recent[idString(work.id)]=idString(selected.id);state.recentAt[idString(work.id)]=Date.now();persist();
+  state.recent[idString(work.id)]=idString(selected.id);state.recentAt[idString(work.id)]=Date.now();delete state.hiddenRecent[idString(work.id)];persist();
   if(!requested)history.replaceState(null,'','#reader?'+new URLSearchParams({work_id:idString(work.id),chapter_id:idString(selected.id)}));
   const chapterSelect=el('select',{id:'chapters','aria-label':'Chapter'});
   own.forEach(c=>chapterSelect.append(el('option',{value:idString(c.id)},chapterName(c))));
