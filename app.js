@@ -4,6 +4,8 @@ const main = document.querySelector('#main');
 const rail = document.querySelector('#rail');
 const shell = document.querySelector('.shell');
 const mobileNav = document.querySelector('#mobile-nav');
+const mobileHeader = document.querySelector('.mobile-header');
+const mobileViewport = window.matchMedia('(max-width: 750px)');
 const modal = document.querySelector('#word-dialog');
 const wordForm = document.querySelector('#word-form');
 const toast = document.querySelector('#toast');
@@ -127,11 +129,37 @@ function navigate(route){location.hash=route;}
 function closeMobileNav(){rail.classList.remove('open');mobileNav.setAttribute('aria-expanded','false');}
 mobileNav.addEventListener('click',()=>{let open=rail.classList.toggle('open');mobileNav.setAttribute('aria-expanded',String(open));});
 document.querySelector('.navigation').addEventListener('click',closeMobileNav);
+function setMobileMenuHidden(hide){
+  const hidden=Boolean(hide&&mobileViewport.matches);
+  if(shell.classList.contains('mobile-menu-hidden')===hidden)return;
+  if(hidden){closeMobileNav();if(mobileHeader.contains(document.activeElement))document.activeElement.blur();}
+  shell.classList.toggle('mobile-menu-hidden',hidden);
+  mobileHeader.inert=hidden;
+  if(hidden)mobileHeader.setAttribute('aria-hidden','true');else mobileHeader.removeAttribute('aria-hidden');
+}
+function attachLibraryMenu(){
+  let lastY=Math.max(0,window.scrollY),travel=0,frame=0;
+  const update=()=>{
+    frame=0;const y=Math.max(0,window.scrollY),delta=y-lastY;lastY=y;
+    if(!mobileViewport.matches||y<=5){travel=0;setMobileMenuHidden(false);return;}
+    if(!delta)return;
+    travel=(Math.sign(travel)===Math.sign(delta)?travel:0)+delta;
+    const hidden=shell.classList.contains('mobile-menu-hidden');
+    if(travel>=24&&!hidden){setMobileMenuHidden(true);travel=0;}
+    else if(travel<=-12&&hidden){setMobileMenuHidden(false);travel=0;}
+  };
+  const scroll=()=>{if(!frame)frame=requestAnimationFrame(update);};
+  const resize=()=>{lastY=Math.max(0,window.scrollY);travel=0;if(!mobileViewport.matches||lastY<=5)setMobileMenuHidden(false);};
+  window.addEventListener('scroll',scroll,{passive:true});mobileViewport.addEventListener('change',resize);
+  return ()=>{window.removeEventListener('scroll',scroll);mobileViewport.removeEventListener('change',resize);if(frame)cancelAnimationFrame(frame);};
+}
 
-let renderCount=0, controller=null, readerCleanup=null;
+let renderCount=0, controller=null, readerCleanup=null, libraryCleanup=null;
 async function render() {
   const mine=++renderCount;
   if(readerCleanup){readerCleanup();readerCleanup=null;}
+  if(libraryCleanup){libraryCleanup();libraryCleanup=null;}
+  setMobileMenuHidden(false);
   if(controller)controller.abort();
   controller=new AbortController();
   const signal=controller.signal;
@@ -153,7 +181,7 @@ async function render() {
     if(mine!==renderCount)return;
     if(current==='reader') await showReader(new URLSearchParams(query),works,chapters,mine,signal);
     else if(current==='studio') showStudio(works,chapters,mine,signal);
-    else showLibrary(works,chapters);
+    else {showLibrary(works,chapters);libraryCleanup=attachLibraryMenu();}
   } catch(e) { if(mine===renderCount&&e.name!=='AbortError')errorView(e.message); }
 }
 function stat(glyph,label,value) {
@@ -430,7 +458,7 @@ async function showReader(params,works,chapters,mine,signal) {
 function attachReaderToolbar(reader,toolbar,paper,progress,hasText){
   let lastY=window.scrollY,travel=0,frame=0,hidden=false;
   const show=()=>{hidden=false;travel=0;toolbar.classList.remove('toolbar-hidden');};
-  const hide=()=>{hidden=true;travel=0;toolbar.classList.add('toolbar-hidden');};
+  const hide=()=>{hidden=true;travel=0;toolbar.classList.add('toolbar-hidden');setMobileMenuHidden(true);};
   const updateProgress=()=>{
     if(!hasText){progress.setAttribute('aria-valuenow','0');progress.firstElementChild.style.width='0%';return;}
     const r=paper.getBoundingClientRect();
@@ -442,6 +470,8 @@ function attachReaderToolbar(reader,toolbar,paper,progress,hasText){
   };
   const update=()=>{
     frame=0;const y=Math.max(0,window.scrollY),delta=y-lastY;lastY=y;
+    // The mobile menu remains hidden on upward scrolling and taps until the page top.
+    if(y<=5||!mobileViewport.matches)setMobileMenuHidden(false);
     const stickyTop=parseFloat(getComputedStyle(toolbar).top)||0;
     const atTop=y<30||(!hidden&&toolbar.getBoundingClientRect().top>stickyTop+4);
     if(atTop)show();
@@ -455,7 +485,7 @@ function attachReaderToolbar(reader,toolbar,paper,progress,hasText){
   const onScroll=()=>{if(!frame)frame=requestAnimationFrame(update);};
   const onTap=()=>{if(hidden)show();};
   const onFocus=()=>{if(hidden)show();};
-  const onResize=()=>{show();updateProgress();};
+  const onResize=()=>{if(!mobileViewport.matches||window.scrollY<=5)setMobileMenuHidden(false);show();updateProgress();};
   window.addEventListener('scroll',onScroll,{passive:true});window.addEventListener('resize',onResize,{passive:true});
   reader.addEventListener('click',onTap);toolbar.addEventListener('focusin',onFocus);
   const resizeObserver=typeof ResizeObserver==='function'?new ResizeObserver(updateProgress):null;

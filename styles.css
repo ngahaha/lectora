@@ -160,3 +160,15 @@ body.theme-dark{--note-bg:#322d24;}
   #word-dialog .dialog-actions{position:sticky;bottom:0;background:var(--card);padding-top:8px}
   #word-dialog .dialog-actions button{flex:1}
 }
+
+/* Mobile navigation: the header keeps its natural document space, then slides
+   away from its sticky position without reflowing the text or the scroll. */
+@media(max-width:750px){
+  .mobile-header{transition:transform .17s ease,visibility 0s linear;will-change:transform}
+  .shell.mobile-menu-hidden .mobile-header{transform:translateY(-100%);visibility:hidden;pointer-events:none;transition:transform .17s ease,visibility 0s linear .17s}
+  .shell.mobile-menu-hidden .reader-toolbar{top:7px}
+  .shell.mobile-menu-hidden .reading-progress{top:0}
+}
+@media(max-width:750px) and (prefers-reduced-motion:reduce){
+  .mobile-header,.shell.mobile-menu-hidden .mobile-header{transition:none}
+}
